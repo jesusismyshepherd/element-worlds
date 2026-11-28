@@ -19,6 +19,12 @@ There are two studios, read by the same routine (step 1 reads both):
   item with `why`), `items` (every idea: `status` next, building, idea, parked or built; `from` you,
   artur or claude; `summary`, `details`), `waiting` (things only the user can do), `built` (the
   timeline), `decisions` (how we decided), `kinds` (the colours of the families of ideas).
+- **The page since 2026-11-28** is the shared icon design of every studio (Skany's Home of icons, one top bar, short rows
+  that open beside the list on a computer and under the row on a phone; addresses `#waiting`, `#tell`, `#next`, `#built`,
+  `#ideas`, `#decided`, `#<item id>`). Its frame is the master's (`~/.claude/skills/update-dashboard/studio/`, README
+  there); this page keeps only its own look and words, in its marked blocks (fonts, `/*THEME*/`, `studio-config`). After a
+  master change: `python ~/.claude/skills/update-dashboard/studio/make_studio.py update docs/studio/studio.html`, then
+  publish the page alone with the `url` (README "Publishing it": the live page's saved copy must be Read whole first).
 - `docs/studio/studio.html`: the page; it reads `backlog.json` published beside it. Its master copy for
   other projects is in `~/.claude/skills/update-dashboard/studio/`.
 - The artifact's database (what the user does on the page; read and written with the `ArtifactData`
