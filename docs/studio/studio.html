@@ -656,17 +656,20 @@ select { background: var(--raised); border: 1px solid var(--line); border-radius
     const answer = w.answer ? `<div class="said"><b>How it was settled</b><p class="text">${esc(w.answer)}</p></div>` : ''
     let act = ''
     if (st.question) {
-      const pick = S.picks[key] || st.choice || ''
+      // A letter is optional (the user, 2026-12-03: "let me send the message also when I dont choose or where none of
+      // the choices match"): with a letter tapped the button sends that answer (and the comment); without one it sends
+      // the comment alone and the question stays open. Tapping the tapped letter again takes it back.
+      const tapped = S.picks[key] || '', pick = tapped || st.choice || ''
       const opts = w.options.map(o => `<button type="button" class="opt${o.label === w.pick ? ' pick' : ''}" role="radio" aria-checked="${o.label === pick}" data-pick="${esc(key)}" data-letter="${esc(o.label)}"${dis}><span class="l">${esc(o.label)}</span><span class="t"><b>${esc(o.title)}${o.label === w.pick ? '<span class="pk">Claude\'s pick</span>' : ''}</b>${o.text ? `<small>${esc(o.text)}</small>` : ''}</span></button>`).join('')
       const done = st.choice ? `<p class="pending">You chose ${esc(st.choice)}${t?.at ? ` on ${esc(day(t.at))}` : ''}.${t?.reply ? '' : ' Claude picks it up at the start of the next session.'}</p>` : w.done ? '<p class="pending">Settled.</p>' : ''
       const fid = 'f-' + key
       act = `<div class="opts" role="radiogroup" aria-label="Your answer">${opts}</div>${done}
         <form class="form" data-form="${esc(key)}" data-answer="1" novalidate><fieldset${dis}>
-          <label class="flabel" for="${esc(fid)}-text">A comment, if you like</label>
-          <textarea id="${esc(fid)}-text" rows="2" placeholder="Anything Claude should know with your answer"></textarea>
+          <label class="flabel" for="${esc(fid)}-text">A comment, with a letter or without one</label>
+          <textarea id="${esc(fid)}-text" rows="2" placeholder="Anything Claude should know, or your own answer if no letter fits"></textarea>
           <div class="form-row">${fileBtn(fid + '-files')}<span class="picked grow" data-picked="${esc(fid)}">${esc(S.picked[fid] || '')}</span>
-            <button type="submit" class="btn primary">${st.choice ? 'Send new answer' : 'Send answer'}</button></div>
-          <p class="status" role="status">${esc(S.status[key] || (writable() ? (pick ? '' : 'Tap a letter first.') : readOnlyText()))}</p>
+            <button type="submit" class="btn primary">${tapped ? `Send answer ${esc(tapped)}` : 'Send comment'}</button></div>
+          <p class="status" role="status">${esc(S.status[key] || (writable() ? (pick ? '' : 'Tap a letter, or write your own answer if none fits.') : readOnlyText()))}</p>
         </fieldset></form>
         ${st.choice && !w.done ? `<div class="acts"><button type="button" class="btn quiet" data-untick="${esc(key)}"${dis}>Not settled after all</button></div>` : ''}`
     } else {
@@ -1036,14 +1039,16 @@ select { background: var(--raised); border: 1px solid var(--line); border-radius
     const ta = document.getElementById(fid + '-text'), input = document.getElementById(fid + '-files'), btn = form.querySelector('[type=submit]')
     const text = (ta?.value || '').trim(), nfiles = input?.files?.length || 0
     const isAnswer = !!form.dataset.answer
-    const w = isAnswer ? rec(key) : null, choice = isAnswer ? (S.picks[key] || waitState(w).choice) : null
-    if (isAnswer && !choice) return setStatus(key, 'Tap a letter first.')
+    const w = isAnswer ? rec(key) : null, choice = isAnswer ? (S.picks[key] || null) : null
+    if (isAnswer && !choice && !text && !nfiles) return setStatus(key, 'Tap a letter, or write a comment.')
     if (!isAnswer && !text && !nfiles) return setStatus(key, 'Write something or add a file first.')
     btn.disabled = true
     setStatus(key, nfiles ? `Uploading ${nfiles} ${nfiles === 1 ? 'file' : 'files'}…` : 'Sending…')
     try {
       const files = await upload(input)
-      if (isAnswer) {
+      if (isAnswer && !choice) {
+        await S.db.collection('notes').add({ item: key, about: w.title, kind: 'note', who: 'me', text: `No letter: ${text}`.trim(), noLetter: true, files, at: new Date().toISOString(), by: S.uid || null })
+      } else if (isAnswer) {
         const opt = (w.options || []).find(o => o.label === choice)
         if (text || files.length) await S.db.collection('notes').add({ item: key, about: w.title, kind: 'note', who: 'me', text: `Answer ${choice}${opt ? ` (${opt.title})` : ''}${text ? ': ' + text : ''}`, files, at: new Date().toISOString(), by: S.uid || null })
         if (!(await setTick(key, true, choice))) throw new Error('The answer did not go through. Try again in a moment.')
@@ -1078,7 +1083,7 @@ select { background: var(--raised); border: 1px solid var(--line); border-radius
     const v = t.closest('[data-verdict]'); if (v) return setVerdict(v.dataset.id, v.dataset.verdict)
     const rt = t.closest('[data-rate]'); if (rt) return setRating(rt.dataset.rate, Number(rt.dataset.stars))
     const st = t.closest('[data-steer]'); if (st) return setSteer(st.dataset.steer)
-    const pk = t.closest('[data-pick]'); if (pk) { S.picks[pk.dataset.pick] = pk.dataset.letter; S.status[pk.dataset.pick] = ''; return render() }
+    const pk = t.closest('[data-pick]'); if (pk) { const k = pk.dataset.pick; if (S.picks[k] === pk.dataset.letter) delete S.picks[k]; else S.picks[k] = pk.dataset.letter; S.status[k] = ''; return render() }
     const tk = t.closest('[data-tick]'); if (tk) return setTick(tk.dataset.tick, true)
     const ut = t.closest('[data-untick]'); if (ut) return setTick(ut.dataset.untick, false)
     const kd = t.closest('[data-kind]'); if (kd) { S.kind = kd.dataset.kind; return render() }
