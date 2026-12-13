@@ -324,6 +324,9 @@ select { background: var(--raised); border: 1px solid var(--line); border-radius
 .filebtn:focus-within { outline: 3px solid var(--focus); outline-offset: 2px }
 .filebtn input { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100% }
 .picked { font-size: .84rem; color: var(--muted); overflow-wrap: anywhere }
+.picked[data-hint]:empty::before { content: attr(data-hint) }
+.unpick { padding: 4px 12px; min-height: 32px; font-size: .82rem }
+.form.drag textarea { outline: 3px dashed var(--focus); outline-offset: 2px }
 .status { font-size: .88rem; color: var(--muted); min-height: 1.2em }
 .compose { margin: 6px 2px 10px }
 
@@ -591,13 +594,18 @@ select { background: var(--raised); border: 1px solid var(--line); border-radius
   function fileBtn(id) {
     return S.assets ? `<label class="filebtn">${esc(CFG.fileLabel || 'Add photos or files')}<input type="file" id="${id}" data-files multiple></label>` : ''
   }
+  // what a form holds to send, by name: picked, pasted (Ctrl+V with a screenshot) or dropped; Remove takes it back
+  function pickedHtml(fid) {
+    const names = S.picked[fid] || ''
+    return `<span class="picked grow" data-picked="${esc(fid)}"${S.assets ? ' data-hint="or paste a screenshot"' : ''}>${esc(names)}</span><button type="button" class="btn quiet unpick" data-unpick="${esc(fid)}"${names ? '' : ' hidden'}>Remove</button>`
+  }
   // a note form; `kind` is the db document's kind; the form keeps what was typed across live updates
   function noteForm(key, { label = 'Tell Claude about this', placeholder = 'A note about this for Claude', send = 'Send note' } = {}) {
     const fid = 'f-' + key
     return `<form class="form" data-form="${esc(key)}" novalidate><fieldset${writable() ? '' : ' disabled'}>
       <label class="flabel" for="${esc(fid)}-text">${esc(label)}</label>
       <textarea id="${esc(fid)}-text" rows="3" placeholder="${esc(placeholder)}"></textarea>
-      <div class="form-row">${fileBtn(fid + '-files')}<span class="picked grow" data-picked="${esc(fid)}">${esc(S.picked[fid] || '')}</span>
+      <div class="form-row">${fileBtn(fid + '-files')}${pickedHtml(fid)}
         <button type="submit" class="btn primary">${esc(send)}</button></div>
       <p class="status" role="status">${esc(S.status[key] || (writable() ? '' : readOnlyText()))}</p>
     </fieldset></form>`
@@ -667,7 +675,7 @@ select { background: var(--raised); border: 1px solid var(--line); border-radius
         <form class="form" data-form="${esc(key)}" data-answer="1" novalidate><fieldset${dis}>
           <label class="flabel" for="${esc(fid)}-text">A comment, with a letter or without one</label>
           <textarea id="${esc(fid)}-text" rows="2" placeholder="Anything Claude should know, or your own answer if no letter fits"></textarea>
-          <div class="form-row">${fileBtn(fid + '-files')}<span class="picked grow" data-picked="${esc(fid)}">${esc(S.picked[fid] || '')}</span>
+          <div class="form-row">${fileBtn(fid + '-files')}${pickedHtml(fid)}
             <button type="submit" class="btn primary">${tapped ? `Send answer ${esc(tapped)}` : 'Send comment'}</button></div>
           <p class="status" role="status">${esc(S.status[key] || (writable() ? (pick ? '' : 'Tap a letter, or write your own answer if none fits.') : readOnlyText()))}</p>
         </fieldset></form>
@@ -856,7 +864,7 @@ select { background: var(--raised); border: 1px solid var(--line); border-radius
       <label class="sr-only" for="${fid}-text">Your idea or message</label>
       <textarea id="${fid}-text" rows="3" placeholder="${esc(S.tellKind === 'idea' ? (CFG.placeholder || 'An idea for Claude') : 'Anything Claude should know')}"></textarea>
       <div class="form-row">${SECOND ? `<label for="${fid}-who" class="muted">Whose</label><select id="${fid}-who"><option value="me">Mine</option><option value="${esc(SECOND.id)}">${esc(SECOND.option)}</option></select>` : ''}
-        ${fileBtn(fid + '-files')}<span class="picked grow" data-picked="${fid}">${esc(S.picked[fid] || '')}</span>
+        ${fileBtn(fid + '-files')}${pickedHtml(fid)}
         <button type="submit" class="btn primary">Send to Claude</button></div>
       <p class="status" role="status">${esc(S.status[key] || (writable() ? '' : readOnlyText()))}</p>
     </fieldset></form>`
@@ -874,6 +882,11 @@ select { background: var(--raised); border: 1px solid var(--line); border-radius
     for (const [id, v] of k.fields) {
       const el = document.getElementById(id); if (!el) continue
       if (el.type === 'file') { try { if (v && v.length) el.files = v } catch { /* the browser keeps none */ } } else el.value = v
+    }
+    // a form opened again still holds what was picked or pasted for it, as its line of names says
+    for (const el of document.querySelectorAll('#app input[data-files]')) {
+      const h = held[el.id.replace(/-files$/, '')]
+      if (h?.length && !el.files.length) try { const dt = new DataTransfer(); for (const f of h) dt.items.add(f); el.files = dt.files } catch { /* the browser keeps none */ }
     }
     if (k.focus) { const el = document.getElementById(k.focus); if (el) { el.focus({ preventScroll: true }); if (k.sel && el.setSelectionRange) try { el.setSelectionRange(...k.sel) } catch { /* not text */ } } }
     if ($('.nv-strip') && k.bar != null) $('.nv-strip').scrollLeft = k.bar
@@ -1033,6 +1046,40 @@ select { background: var(--raised); border: 1px solid var(--line); border-radius
     return up
   }
   function setStatus(key, text) { S.status[key] = text; const st = document.querySelector(`[data-form="${CSS.escape(key)}"] .status`); if (st) st.textContent = text }
+  // ---- a form's files: picked, pasted or dropped. They add up; Remove takes them all back. ----
+  // The file input stays the one place they are held (upload, keep and restore read it); `held` remembers them
+  // across a second pick, which would otherwise replace the first.
+  const held = {}
+  const formFor = t => t?.closest?.('[data-form]') || (document.querySelectorAll('#app [data-form]').length === 1 ? document.querySelector('#app [data-form]') : null)
+  function setFiles(input, files) {
+    const fid = input.id.replace(/-files$/, '')
+    if (files.length) {
+      held[fid] = files
+      try { const dt = new DataTransfer(); for (const f of files) dt.items.add(f); input.files = dt.files } catch { held[fid] = [...input.files] /* this browser keeps only what its own picker gave */ }
+    } else { delete held[fid]; input.value = '' }
+    const names = [...input.files].map(f => f.name).join(', ')
+    if (names) S.picked[fid] = names; else delete S.picked[fid]
+    const p = document.querySelector(`[data-picked="${CSS.escape(fid)}"]`); if (p) p.textContent = names
+    const u = document.querySelector(`[data-unpick="${CSS.escape(fid)}"]`); if (u) u.hidden = !names
+  }
+  function addFiles(form, list) {
+    const input = form.querySelector('input[data-files]'), fresh = [...(list || [])].filter(f => f && f.size)
+    if (!fresh.length) return false
+    if (!input || input.matches(':disabled')) { setStatus(form.dataset.form, 'Pictures and files can be added only by the studio\'s owner, on claude.ai.'); return true }
+    const fid = input.id.replace(/-files$/, ''), have = held[fid] || [...input.files], taken = new Set(have.map(f => f.name))
+    const stamp = new Date().toLocaleString('sv').replace(/:/g, '.')        // 2026-12-13 15.20.31
+    const named = fresh.map(f => {
+      if (!/^image\.\w+$/i.test(f.name)) return f                           // a clipboard picture is always called image.png
+      const ext = f.name.split('.').pop()
+      let name = `Pasted ${stamp}.${ext}`
+      for (let n = 2; taken.has(name); n++) name = `Pasted ${stamp} ${n}.${ext}`
+      taken.add(name)
+      return new File([f], name, { type: f.type, lastModified: f.lastModified })
+    })
+    setFiles(input, [...have, ...named])
+    if (input.files.length < have.length + named.length) setStatus(form.dataset.form, 'This browser cannot take a pasted or dropped file. Use the button.')
+    return true
+  }
   async function submit(form) {
     if (!writable()) return
     const key = form.dataset.form, fid = 'f-' + key
@@ -1061,9 +1108,7 @@ select { background: var(--raised); border: 1px solid var(--line); border-radius
         await S.db.collection('notes').add({ item: key, about: r?.title || null, kind: 'note', who: 'me', text, files, at: new Date().toISOString(), by: S.uid || null })
       }
       if (ta) ta.value = ''
-      if (input) input.value = ''
-      delete S.picked[fid]
-      const pk = document.querySelector(`[data-picked="${CSS.escape(fid)}"]`); if (pk) pk.textContent = ''
+      if (input) setFiles(input, []); else delete S.picked[fid]
       setStatus(key, 'Sent. Claude reads it at the start of the next session.')
     } catch (e) { setStatus(key, errText(e)) }
     finally { btn.disabled = false }
@@ -1090,15 +1135,33 @@ select { background: var(--raised); border: 1px solid var(--line); border-radius
     const wh = t.closest('[data-who]'); if (wh) { S.who = wh.dataset.who; return render() }
     const cu = t.closest('[data-costunit]'); if (cu) { S.costUnit = cu.dataset.costunit; return renderCost() }
     const tl = t.closest('[data-tellkind]'); if (tl) { S.tellKind = tl.dataset.tellkind; return render() }
+    const up = t.closest('[data-unpick]'); if (up) { const input = document.getElementById(up.dataset.unpick + '-files'); if (input) setFiles(input, []); return }
   })
   document.addEventListener('submit', e => { const f = e.target.closest('[data-form]'); if (f) { e.preventDefault(); submit(f) } })
   document.addEventListener('change', e => {
     const el = e.target
     if (el.matches?.('input[data-files]')) {
-      const fid = el.id.replace(/-files$/, ''), names = [...el.files].map(f => f.name).join(', ')
-      S.picked[fid] = names
-      const p = document.querySelector(`[data-picked="${CSS.escape(fid)}"]`); if (p) p.textContent = names
+      const old = held[el.id.replace(/-files$/, '')] || [], same = (a, b) => a.name === b.name && a.size === b.size && a.lastModified === b.lastModified
+      setFiles(el, [...old, ...[...el.files].filter(f => !old.some(o => same(o, f)))])
     }
+  })
+  // Ctrl+V with a screenshot on the clipboard adds it to the form being written in (the user, 2026-12-13: "I cannot
+  // paste screenshots from clipboard here ... it is super convenient"). Text on the clipboard pastes as text, also
+  // when a picture comes with it (a spreadsheet cell does that).
+  document.addEventListener('paste', e => {
+    const cd = e.clipboardData, files = [...(cd?.files || [])], form = formFor(e.target)
+    if (!form || !files.length || (cd.getData('text/plain') || '').trim()) return
+    if (addFiles(form, files)) e.preventDefault()
+  })
+  // A dropped file goes to the form it is dropped on; dropped anywhere else it must not replace the page.
+  const carriesFiles = e => [...(e.dataTransfer?.types || [])].includes('Files')
+  document.addEventListener('dragover', e => { if (!carriesFiles(e)) return; e.preventDefault(); e.target.closest?.('[data-form]')?.classList.add('drag') })
+  document.addEventListener('dragleave', e => { const f = e.target.closest?.('[data-form]'); if (f && !f.contains(e.relatedTarget)) f.classList.remove('drag') })
+  document.addEventListener('drop', e => {
+    if (!carriesFiles(e)) return
+    e.preventDefault()
+    for (const f of document.querySelectorAll('.form.drag')) f.classList.remove('drag')
+    const form = formFor(e.target); if (form) addFiles(form, e.dataTransfer.files)
   })
   document.addEventListener('toggle', e => { const d = e.target; if (d.dataset?.k) d.open ? S.opened.add(d.dataset.k) : S.opened.delete(d.dataset.k) }, true)
   document.addEventListener('keydown', e => {
